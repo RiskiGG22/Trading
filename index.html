@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>BTC Signal Bot - Real Data + Chart MT5 Style</title>
+    <script src="https://unpkg.com/lightweight-charts@4.1.0/dist/lightweight-charts.standalone.production.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+        body { background: #0a0f1a; color: #eef2ff; padding: 20px; }
+        .container { max-width: 1600px; margin: 0 auto; }
+        .card { background: rgba(18,25,45,0.85); backdrop-filter: blur(8px); border-radius: 24px; padding: 20px; margin-bottom: 24px; border: 1px solid #2d3e6a; }
+        .flex-between { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 15px; }
+        .btc-price { font-size: 2.6rem; font-weight: 800; background: linear-gradient(135deg,#F7931A,#FFC857); -webkit-background-clip: text; background-clip: text; color: transparent; }
+        .change { font-size: 1.3rem; font-weight: 600; padding: 6px 16px; border-radius: 40px; background: #1e2a3a; }
+        .positive { color: #2ecc71; }
+        .negative { color: #e74c3c; }
+        .signal-badge { font-size: 2rem; font-weight: bold; padding: 12px 28px; border-radius: 60px; text-align: center; }
+        .signal-buy { background: #0f3b2c; color: #2ecc71; border-left: 6px solid #2ecc71; }
+        .signal-sell { background: #3b1e1e; color: #e74c3c; border-left: 6px solid #e74c3c; }
+        .signal-hold { background: #2c2c3a; color: #f39c12; border-left: 6px solid #f39c12; }
+        .grid-2 { display: grid; grid-template-columns: repeat(2,1fr); gap: 24px; }
+        .timeframe-card { background: #0f1424; border-radius: 20px; padding: 16px; margin-bottom: 12px; }
+        .indicator-row { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #1e2a3e; }
+        .signal-tf { font-weight: bold; font-size: 1.2rem; margin-top: 10px; text-align: center; padding: 8px; border-radius: 40px; }
+        .news-item { background: #111a2a; border-radius: 16px; padding: 12px; margin-bottom: 10px; border-left: 3px solid #3b82f6; font-size: 0.85rem; }
+        .timer { font-family: monospace; font-size: 1.3rem; background: #00000055; padding: 6px 12px; border-radius: 40px; }
+        button { background: #2c3e66; border: none; color: white; padding: 8px 16px; border-radius: 40px; cursor: pointer; font-weight: bold; }
+        button:hover { background: #3e5a8f; }
+        #chart-container { width: 100%; height: 500px; background: #0f1424; border-radius: 20px; overflow: hidden; }
+        .chart-controls { margin-top: 10px; display: flex; gap: 10px; justify-content: flex-end; }
+        footer { text-align: center; font-size: 0.7rem; opacity: 0.6; margin-top: 20px; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="card">
+        <div class="flex-between">
+            <div><h2><i class="fab fa-bitcoin"></i> BTC/USDT Pro Signal Bot | MT5 Style</h2><p>Data real Binance | Multi-TF | SNR + Keltner | Berita</p></div>
+            <div class="timer" id="timerDisplay">⏱️ Update: 00:00</div>
+            <button id="refreshBtn"><i class="fas fa-sync-alt"></i> Refresh</button>
+        </div>
+    </div>
+    <div class="card">
+        <div class="flex-between">
+            <div><div class="btc-price" id="btcPrice">$---</div><div id="btcChange" class="change">---</div></div>
+            <div id="mainSignal" class="signal-badge signal-hold">📊 HOLD</div>
+        </div>
+        <div style="margin-top:12px; font-size:0.85rem;" id="signalReason"></div>
+    </div>
+    <div class="card">
+        <h3><i class="fas fa-chart-candlestick"></i> Grafik Real-Time (5m) | EMA20 & Keltner</h3>
+        <div id="chart-container"></div>
+        <div class="chart-controls"><button id="toggleKeltnerBtn">Toggle Keltner</button><button id="toggleEMABtn">Toggle EMA 20</button></div>
+    </div>
+    <div class="grid-2">
+        <div class="card"><h3>Timeframe 30 Menit</h3><div id="tf30" class="timeframe-card">Loading...</div></div>
+        <div class="card"><h3>Timeframe 15 Menit</h3><div id="tf15" class="timeframe-card">Loading...</div></div>
+        <div class="card"><h3>Timeframe 5 Menit</h3><div id="tf5" class="timeframe-card">Loading...</div></div>
+        <div class="card"><h3>Berita Crypto Terbaru</h3><div id="newsContainer" style="max-height:320px; overflow-y:auto;">Memuat...</div></div>
+    </div>
+    <div class="card"><h3>Metode Analisis Akurat</h3><p>✔ SNR = spread support/resistance ÷ ATR. ✔ Keltner: EMA20 ± 2×ATR. ✔ Multi-TF voting + sentimen berita. ✔ Grafik candlestick interaktif dengan indikator.</p></div>
+    <footer>⚠️ Disclaimer: Alat bantu analisis, bukan rekomendasi investasi. Keputusan trading sepenuhnya tanggung jawab Anda.</footer>
+</div>
+<script>
+    // ---------- PROXY CORS UNTUK BINANCE ----------
+    const BINANCE_PROXY = "https://cors-anywhere.herokuapp.com/";
+    const BINANCE_BASE = "https://api.binance.com";
+    
+    async function fetchCandles(symbol, interval, limit=100) {
+        const url = `${BINANCE_PROXY}${BINANCE_BASE}/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`;
+        const res = await fetch(url);
+        const data = await res.json();
+        return data.map(c => ({ time: c[0], open: parseFloat(c[1]), high: parseFloat(c[2]), low: parseFloat(c[3]), close: parseFloat(c[4]), volume: parseFloat(c[5]) }));
+    }
+    async function fetchCurrentPrice() {
+        const url = `${BINANCE_PROXY}${BINANCE_BASE}/api/v3/ticker/24hr?symbol=BTCUSDT`;
+        const res = await fetch(url);
+        const data = await res.json();
+        return { price: parseFloat(data.lastPrice), change: parseFloat(data.priceChangePercent) };
+    }
+    // Berita tetap pakai allorigins (cors)
+    async function fetchRealNews() {
+        const newsDiv = document.getElementById("newsContainer");
+        newsDiv.innerHTML = "<i class='fas fa-spinner fa-pulse'></i> Memuat berita...";
+        try {
+            const proxyUrl = "https://api.allorigins.win/get?url=" + encodeURIComponent("https://cointelegraph.com/rss");
+            const resp = await fetch(proxyUrl);
+            const data = await resp.json();
+            const parser = new DOMParser();
+            const xml = parser.parseFromString(data.contents, "text/xml");
+            const items = xml.querySelectorAll("item");
+            let html = "", bullish=0, bearish=0;
+            for(let i=0; i<Math.min(items.length,8); i++) {
+                let title = items[i].querySelector("title")?.textContent || "";
+                let link = items[i].querySelector("link")?.textContent || "#";
+                let date = items[i].querySelector("pubDate")?.textContent || "";
+                let txt = title.toLowerCase();
+                if(txt.includes("bull")||txt.includes("beli")||txt.includes("naik")) bullish++;
+                if(txt.includes("bear")||txt.includes("jual")||txt.includes("turun")) bearish++;
+                html += `<div class="news-item"><a href="${link}" target="_blank" style="color:#80b3ff;">📰 ${title.substring(0,100)}</a><div style="font-size:0.7rem;">${date.substring(0,25)}</div></div>`;
+            }
+            let sentimen = (bullish>bearish) ? "bullish" : (bearish>bullish) ? "bearish" : "neutral";
+            html += `<div class="indicator-row"><span>Sentimen Berita:</span><strong>${sentimen}</strong></div>`;
+            newsDiv.innerHTML = html;
+            return sentimen;
+        } catch(e) { newsDiv.innerHTML = "<div>Gagal memuat berita</div>"; return "neutral"; }
+    }
+    // Indikator
+    function calculateATR(candles, period=14) {
+        let tr = [];
+        for(let i=1;i<candles.length;i++) {
+            let high=candles[i].high, low=candles[i].low, pc=candles[i-1].close;
+            tr.push(Math.max(high-low, Math.abs(high-pc), Math.abs(low-pc)));
+        }
+        let atr = []; let sum=0;
+        for(let i=0;i<tr.length;i++) {
+            if(i<period) { sum+=tr[i]; if(i===period-1) atr.push(sum/period); else atr.push(null); }
+            else { let prev=atr[i-1]; atr.push((prev*(period-1)+tr[i])/period); }
+        }
+        return atr;
+    }
+    function calculateEMA(prices, period) {
+        let k=2/(period+1), ema=[];
+        for(let i=0;i<prices.length;i++) {
+            if(i===0) ema.push(prices[i]);
+            else ema.push(prices[i]*k + ema[i-1]*(1-k));
+        }
+        return ema;
+    }
+    function getSNR(candles, atrVal) {
+        if(candles.length<20) return 0;
+        let highs=candles.slice(-20).map(c=>c.high), lows=candles.slice(-20).map(c=>c.low);
+        let spread = Math.max(...highs) - Math.min(...lows);
+        return (atrVal===0)?0: spread/atrVal;
+    }
+    function getKeltnerSignal(candles, atrVal) {
+        if(candles.length<20) return "neutral";
+        let closes=candles.map(c=>c.close);
+        let ema20=calculateEMA(closes,20);
+        let curEma=ema20[ema20.length-1], curClose=closes[closes.length-1];
+        if(curClose > curEma+2*atrVal) return "bullish";
+        if(curClose < curEma-2*atrVal) return "bearish";
+        return "neutral";
+    }
+    async function analyzeTimeframe(interval, elemId) {
+        try {
+            let candles = await fetchCandles("BTCUSDT", interval, 100);
+            let closes=candles.map(c=>c.close), price=closes[closes.length-1];
+            let atrArr=calculateATR(candles,14), atr=atrArr.filter(v=>v!==null).pop()||0;
+            let snr=getSNR(candles,atr);
+            let kelt=getKeltnerSignal(candles,atr);
+            let ema20=calculateEMA(closes,20), curEma=ema20[ema20.length-1];
+            let trend = (price>curEma)?"bullish":(price<curEma)?"bearish":"neutral";
+            let buyVotes=0,sellVotes=0;
+            if(snr>1.3 && trend==="bullish") buyVotes++;
+            if(snr>1.3 && trend==="bearish") sellVotes++;
+            if(kelt==="bullish") buyVotes++;
+            if(kelt==="bearish") sellVotes++;
+            if(trend==="bullish") buyVotes++;
+            if(trend==="bearish") sellVotes++;
+            let tfSignal = (buyVotes>=2)?"BUY":(sellVotes>=2)?"SELL":"HOLD";
+            let html = `<div class="indicator-row"><span>💰 Harga:</span><strong>$${price.toLocaleString()}</strong></div>
+                        <div class="indicator-row"><span>📊 SNR:</span><strong>${snr.toFixed(2)}</strong> ${snr>1.3?'✅':'⚠️'}</div>
+                        <div class="indicator-row"><span>📈 Keltner:</span><strong>${kelt.toUpperCase()}</strong></div>
+                        <div class="indicator-row"><span>📉 Tren vs EMA:</span><strong>${trend.toUpperCase()}</strong></div>
+                        <div class="signal-tf" style="background:${tfSignal==='BUY'?'#0f3b2c':tfSignal==='SELL'?'#3b1e1e':'#2c2c3a'};color:${tfSignal==='BUY'?'#2ecc71':tfSignal==='SELL'?'#e74c3c':'#f39c12'}"><i class="fas ${tfSignal==='BUY'?'fa-arrow-up':tfSignal==='SELL'?'fa-arrow-down':'fa-minus'}"></i> ${tfSignal}</div>`;
+            document.getElementById(elemId).innerHTML = html;
+            return { signal: tfSignal };
+        } catch(e) { document.getElementById(elemId).innerHTML = "<div>Error CORS, coba refresh atau aktifkan CORS Unblock</div>"; return { signal:"HOLD" }; }
+    }
+    // Chart
+    let chart, candleSeries, emaSeries, upperSeries, lowerSeries;
+    let showEMA=true, showKC=true;
+    function initChart() {
+        chart = LightweightCharts.createChart(document.getElementById('chart-container'), {
+            layout:{background:{color:'#0f1424'}, textColor:'#d1d4dc'},
+            grid:{vertLines:{color:'#1e2a3a'}, horzLines:{color:'#1e2a3a'}},
+            timeScale:{timeVisible:true, borderColor:'#2d3e6a'}
+        });
+        candleSeries = chart.addCandlestickSeries({upColor:'#26a69a', downColor:'#ef5350'});
+        emaSeries = chart.addLineSeries({color:'#FFB74D', lineWidth:2, title:'EMA20'});
+        upperSeries = chart.addLineSeries({color:'#42A5F5', lineWidth:1, lineStyle:LightweightCharts.LineStyle.Dotted, title:'Keltner Up'});
+        lowerSeries = chart.addLineSeries({color:'#42A5F5', lineWidth:1, lineStyle:LightweightCharts.LineStyle.Dotted, title:'Keltner Low'});
+    }
+    async function updateChart() {
+        if(!chart) initChart();
+        let candles = await fetchCandles("BTCUSDT","5m",200);
+        let data = candles.map(c=>({ time: Math.floor(c.time/1000), open:c.open, high:c.high, low:c.low, close:c.close }));
+        candleSeries.setData(data);
+        let closes=candles.map(c=>c.close);
+        let ema20=calculateEMA(closes,20);
+        let emaData = candles.map((c,i)=>({ time:Math.floor(c.time/1000), value:ema20[i] })).filter(d=>!isNaN(d.value));
+        emaSeries.setData(emaData);
+        let atrArr=calculateATR(candles,14);
+        let upper=ema20.map((e,i)=> e + 2*(atrArr[i]||atrArr[atrArr.length-1]));
+        let lower=ema20.map((e,i)=> e - 2*(atrArr[i]||atrArr[atrArr.length-1]));
+        let upData = candles.map((c,i)=>({ time:Math.floor(c.time/1000), value:upper[i] })).filter(d=>!isNaN(d.value));
+        let lowData = candles.map((c,i)=>({ time:Math.floor(c.time/1000), value:lower[i] })).filter(d=>!isNaN(d.value));
+        upperSeries.setData(upData);
+        lowerSeries.setData(lowData);
+        emaSeries.applyOptions({visible:showEMA});
+        upperSeries.applyOptions({visible:showKC});
+        lowerSeries.applyOptions({visible:showKC});
+        chart.timeScale().fitContent();
+    }
+    // Update utama
+    async function fullUpdate() {
+        try {
+            let priceData = await fetchCurrentPrice();
+            document.getElementById("btcPrice").innerHTML = `$${priceData.price.toLocaleString(undefined,{minimumFractionDigits:2})}`;
+            let changeElem = document.getElementById("btcChange");
+            changeElem.innerHTML = `${priceData.change>=0?'▲':'▼'} ${Math.abs(priceData.change).toFixed(2)}%`;
+            changeElem.className = `change ${priceData.change>=0?'positive':'negative'}`;
+            await updateChart();
+            let [tf30, tf15, tf5, newsSent] = await Promise.all([
+                analyzeTimeframe("30m","tf30"), analyzeTimeframe("15m","tf15"), analyzeTimeframe("5m","tf5"), fetchRealNews()
+            ]);
+            let buy=0,sell=0;
+            if(tf30.signal==="BUY") buy++; if(tf30.signal==="SELL") sell++;
+            if(tf15.signal==="BUY") buy++; if(tf15.signal==="SELL") sell++;
+            if(tf5.signal==="BUY") buy++; if(tf5.signal==="SELL") sell++;
+            if(newsSent==="bullish") buy+=0.8;
+            if(newsSent==="bearish") sell+=0.8;
+            let mainSig = (buy>sell && buy>=1.5)?"BUY":(sell>buy && sell>=1.5)?"SELL":"HOLD";
+            let sigDiv = document.getElementById("mainSignal");
+            sigDiv.className = `signal-badge signal-${mainSig.toLowerCase()}`;
+            sigDiv.innerHTML = mainSig==="BUY"?"🟢 BUY":mainSig==="SELL"?"🔴 SELL":"🟡 HOLD";
+            document.getElementById("signalReason").innerHTML = `<i class="fas fa-lightbulb"></i> Buy:${buy.toFixed(1)} Sell:${sell.toFixed(1)} | Berita:${newsSent}`;
+            countdown=300;
+            updateTimerDisplay();
+        } catch(e) { console.error(e); }
+    }
+    let countdown=300;
+    function updateTimerDisplay() {
+        let m=Math.floor(countdown/60), s=countdown%60;
+        document.getElementById("timerDisplay").innerHTML = `⏱️ Update: ${m.toString().padStart(2,'0')}:${s.toString().padStart(2,'0')}`;
+        if(countdown<=0) fullUpdate(); else countdown--;
+    }
+    let timer = setInterval(()=>updateTimerDisplay(),1000);
+    document.getElementById("refreshBtn").onclick = ()=>{ fullUpdate(); countdown=300; updateTimerDisplay(); };
+    document.getElementById("toggleKeltnerBtn").onclick = ()=>{ showKC=!showKC; upperSeries.applyOptions({visible:showKC}); lowerSeries.applyOptions({visible:showKC}); };
+    document.getElementById("toggleEMABtn").onclick = ()=>{ showEMA=!showEMA; emaSeries.applyOptions({visible:showEMA}); };
+    fullUpdate();
+</script>
+</body>
+</html>
